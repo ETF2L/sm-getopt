@@ -178,19 +178,6 @@ cd extension
 g++ -std=c++17 -Wall -Werror -Isrc/core -Itests src/core/*.cpp tests/*.cpp -o /tmp/getopt-tests && /tmp/getopt-tests
 ```
 
-## Layout
-
-| Path | What |
-|---|---|
-| `extension/src/core/` | The library that does the work, without SourceMod: `text` (words, names, numbers as text), `types` (built-in types, registry), `temporal` (time zones, dates, durations), `spec` (declaration, checks, value pipeline), `parser`, `result` (reading values), `help`, `ownership` (each plugin's types, shared types, which specs check themselves again). |
-| `extension/src/` | The SourceMod layer: handles, plugins as owners, callbacks (`extension`), the natives of specs, types and results. |
-| `extension/tests/` | Unit tests of the core library, one program per architecture. |
-| `tests/` | The SourcePawn tests for smrunner. |
-| `scripting/include/getopt.inc` | The API. |
-| `scripting/getopt-sourcemod-types.sp`, `scripting/include/getopt_sourcemod.inc` | The SourceMod types. |
-| `docs/` | The documentation. |
-| `LICENSE.txt`, `licenses/` | The license and the GPL texts. |
-
 ## AI disclosure
 
 AI helped build this project. If that bothers you, no hard feelings - this project is just not for you.

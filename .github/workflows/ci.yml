@@ -43,7 +43,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run pawncritic and pawntidy
         uses: davenonymous/sourcepawn-tools@v0
@@ -67,12 +67,12 @@ jobs:
           sudo apt-get install -yq --no-install-recommends clang gcc-multilib g++-multilib curl tzdata
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: getopt
 
       - name: Checkout SourceMod
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: alliedmodders/sourcemod
           ref: ${{ env.SOURCEMOD_COMMIT }}
@@ -80,7 +80,7 @@ jobs:
           submodules: recursive
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -170,7 +170,7 @@ jobs:
             cp_process_final,koth_viaduct
 
       - name: Upload the archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sm-getopt-linux
           path: sm-getopt-*-linux.tar.gz
@@ -185,12 +185,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: getopt
 
       - name: Checkout SourceMod
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: alliedmodders/sourcemod
           ref: ${{ env.SOURCEMOD_COMMIT }}
@@ -198,7 +198,7 @@ jobs:
           submodules: recursive
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -259,7 +259,7 @@ jobs:
           echo "$(find "$sm/data/getopt/zoneinfo" -type f | wc -l) zoneinfo files"
 
       - name: Upload the archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sm-getopt-windows
           path: sm-getopt-*-windows.zip
@@ -275,7 +275,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Check that the tag matches the extension version
         run: |
@@ -288,7 +288,7 @@ jobs:
           echo "Version $version matches tag $tag"
 
       - name: Download the archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: archives
           pattern: sm-getopt-*

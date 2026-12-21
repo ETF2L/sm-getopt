@@ -6,7 +6,7 @@
 
 #define SMEXT_CONF_NAME        "Getopt"
 #define SMEXT_CONF_DESCRIPTION "Declarative parsing of console command arguments for plugins"
-#define SMEXT_CONF_VERSION     "1.0.0"
+#define SMEXT_CONF_VERSION     "1.1.0"
 #define SMEXT_CONF_AUTHOR      "ETF2L Contributors, Dave"
 #define SMEXT_CONF_URL         "https://github.com/etf2l/sm-getopt"
 #define SMEXT_CONF_LOGTAG      "GETOPT"

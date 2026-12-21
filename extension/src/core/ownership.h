@@ -30,8 +30,9 @@ struct OwnedSpec {
 class Ownership {
 public:
 	/* clock is what the date and duration types of every registry count
-	 * from. */
-	explicit Ownership(Clock clock = SystemClock);
+	 * from, zoneinfoDir the directory their zones are read from (empty:
+	 * temporal::ZoneinfoDirectory()). */
+	explicit Ownership(Clock clock = SystemClock, std::string zoneinfoDir = "");
 
 	Ownership(const Ownership &) = delete;
 	Ownership &operator=(const Ownership &) = delete;
@@ -83,6 +84,7 @@ private:
 	void PruneClosedSpecs();
 
 	Clock m_clock;
+	std::string m_zoneinfoDir;
 	std::unique_ptr<TypeRegistry> m_sharedTypes;
 	std::vector<SharedDefinition> m_sharedDefinitions;
 	std::map<OwnerKey, std::unique_ptr<TypeRegistry>> m_types;

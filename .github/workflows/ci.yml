@@ -1,15 +1,18 @@
 # Copyright 2026 ETF2L Contributors, Dave
 #
-# Builds sm-getopt for Linux (x86 and x86_64) on every push, pull request and
-# manual run: the extension and the unit tests of its core against a pinned
-# SourceMod commit, the tests on both architectures, the check of the
-# binaries' exports and glibc version, and the getopt-sourcemod-types plugin
-# with the spcomp of a pinned SourceMod build. It packs an archive laid out
-# like a game folder, and runs the SourcePawn tests (tests/) against the
-# packed extension and plugin under smrunner (sm-runner's setup and test
-# actions), with both runners. For a pushed v* tag it also publishes the
-# archive as a GitHub release, after checking that the tag matches
-# SMEXT_CONF_VERSION in extension/src/smsdk_config.h. A separate job checks
+# Builds sm-getopt for Linux and Windows (x86 and x86_64 each) on every push,
+# pull request and manual run: the extension and the unit tests of its core
+# against a pinned SourceMod commit, the tests on both architectures, and the
+# getopt-sourcemod-types plugin with the spcomp of a pinned SourceMod build.
+# On Linux it also checks the binaries' exports and glibc version. Each job
+# packs an archive laid out like a game folder (sm-getopt-<label>-linux.tar.gz,
+# sm-getopt-<label>-windows.zip); the Windows archive also carries the
+# zoneinfo files of the pinned tzdata package, as Windows has none. The
+# SourcePawn tests (tests/) run against the packed Linux extension and plugin
+# under smrunner (sm-runner's setup and test actions), with both runners. For
+# a pushed v* tag it also publishes both archives as a GitHub release, after
+# checking that the tag matches SMEXT_CONF_VERSION in
+# extension/src/smsdk_config.h. A separate job checks
 # the SourcePawn files in scripting/ and tests/ with pawncritic and pawntidy
 # --check (sourcepawn-tools' SourcePawn Lint action).
 
@@ -26,6 +29,10 @@ env:
   SOURCEMOD_COMMIT: 3808e21eb842d8598cc8351a341dcbe661d21b58
   # The SourceMod build whose spcomp compiles the plugin.
   SOURCEMOD_DROP: https://sm.alliedmods.net/smdrop/1.12/sourcemod-1.12.0-git7260-linux.tar.gz
+  SOURCEMOD_DROP_WINDOWS: https://sm.alliedmods.net/smdrop/1.12/sourcemod-1.12.0-git7260-windows.zip
+  # The Python tzdata package whose compiled IANA zones the Windows archive
+  # carries in data/getopt/zoneinfo.
+  TZDATA_VERSION: '2026.6'
   # The extension's binaries may require at most this glibc version.
   MAX_GLIBC: '2.35'
 
@@ -130,7 +137,8 @@ jobs:
           cp getopt-sourcemod-types.smx "$sm/plugins/"
           cp getopt/scripting/getopt-sourcemod-types.sp "$sm/scripting/"
           cp getopt/scripting/include/getopt.inc getopt/scripting/include/getopt_sourcemod.inc "$sm/scripting/include/"
-          cp getopt/LICENSE.txt getopt/licenses/GPLv2.txt getopt/licenses/GPLv3.txt "$sm/licenses/getopt/"
+          cp getopt/LICENSE.txt getopt/licenses/GPLv2.txt getopt/licenses/GPLv3.txt getopt/licenses/Unicode-CLDR.txt \
+            "$sm/licenses/getopt/"
           tar -czf "sm-getopt-$label-linux.tar.gz" -C stage addons
           echo "Contents:"
           find stage -type f | sort
@@ -168,10 +176,99 @@ jobs:
           path: sm-getopt-*-linux.tar.gz
           if-no-files-found: error
 
+  build-windows:
+    name: Build (windows)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: getopt
+
+      - name: Checkout SourceMod
+        uses: actions/checkout@v4
+        with:
+          repository: alliedmodders/sourcemod
+          ref: ${{ env.SOURCEMOD_COMMIT }}
+          path: sourcemod
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install AMBuild
+        run: pip install git+https://github.com/alliedmodders/ambuild
+
+      # AMBuild finds MSVC itself, for x86 and x86_64.
+      - name: Build
+        run: |
+          mkdir -p build
+          cd build
+          python ../getopt/extension/configure.py --enable-optimize --targets=x86,x86_64 --sm-path=../sourcemod
+          ambuild
+
+      # The package's zoneinfo folder without the Python files that make it
+      # a package.
+      - name: Fetch the zoneinfo files
+        run: |
+          pip download --no-deps --only-binary :all: --dest tzdata-package "tzdata==$TZDATA_VERSION"
+          python -I -m zipfile -e tzdata-package/tzdata-*.whl tzdata-package/unpacked
+          mkdir -p zoneinfo
+          cp -r tzdata-package/unpacked/tzdata/zoneinfo/. zoneinfo/
+          find zoneinfo -name '*.py' -delete
+
+      - name: Run the unit tests
+        run: |
+          export TZDIR="$GITHUB_WORKSPACE\zoneinfo"
+          for arch in x86 x86_64; do
+            echo "Unit tests for $arch:"
+            "build/tests/getopt-tests-$arch/windows-$arch/getopt-tests-$arch.exe"
+          done
+
+      - name: Compile the plugin
+        run: |
+          curl -fsSL -o sourcemod.zip "$SOURCEMOD_DROP_WINDOWS"
+          7z x -bd -bso0 -osm sourcemod.zip
+          scripting=sm/addons/sourcemod/scripting
+          "$scripting/spcomp.exe" -i "$scripting/include" -i getopt/scripting/include -E \
+            getopt/scripting/getopt-sourcemod-types.sp -o getopt-sourcemod-types.smx
+
+      - name: Pack
+        run: |
+          label="${GITHUB_REF_NAME}"
+          [[ "$GITHUB_REF" == refs/tags/* ]] || label="${GITHUB_SHA::7}"
+          sm=stage/addons/sourcemod
+          mkdir -p "$sm/extensions/x64" "$sm/plugins" "$sm/scripting/include" "$sm/licenses/getopt" "$sm/data/getopt"
+          cp build/getopt.ext/windows-x86/getopt.ext.dll "$sm/extensions/getopt.ext.dll"
+          cp build/getopt.ext/windows-x86_64/getopt.ext.dll "$sm/extensions/x64/getopt.ext.dll"
+          cp getopt-sourcemod-types.smx "$sm/plugins/"
+          cp getopt/scripting/getopt-sourcemod-types.sp "$sm/scripting/"
+          cp getopt/scripting/include/getopt.inc getopt/scripting/include/getopt_sourcemod.inc "$sm/scripting/include/"
+          cp getopt/LICENSE.txt getopt/licenses/GPLv2.txt getopt/licenses/GPLv3.txt getopt/licenses/Unicode-CLDR.txt \
+            "$sm/licenses/getopt/"
+          cp -r zoneinfo "$sm/data/getopt/zoneinfo"
+          (cd stage && 7z a -tzip -bd -bso0 "../sm-getopt-$label-windows.zip" addons)
+          echo "Contents:"
+          find stage -type f -not -path '*/zoneinfo/*' | sort
+          echo "$(find "$sm/data/getopt/zoneinfo" -type f | wc -l) zoneinfo files"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm-getopt-windows
+          path: sm-getopt-*-windows.zip
+          if-no-files-found: error
+
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, build-windows]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -190,11 +287,12 @@ jobs:
           fi
           echo "Version $version matches tag $tag"
 
-      - name: Download the archive
+      - name: Download the archives
         uses: actions/download-artifact@v4
         with:
           path: archives
-          name: sm-getopt-linux
+          pattern: sm-getopt-*
+          merge-multiple: true
 
       - name: Publish the release
         env:

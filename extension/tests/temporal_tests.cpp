@@ -3,15 +3,17 @@
  * Tests of the dates, durations and time zones in temporal.cpp. The expected
  * dates were taken from DateTime::Format::Natural 1.27 for the same "now",
  * except where docs/dates.md says this parser differs. Zone tests read
- * zoneinfo files the test writes itself; tests of real zones skip themselves
- * where /usr/share/zoneinfo is missing. */
+ * zoneinfo files the test writes itself; tests of real zones read the
+ * zoneinfo directory of TZDIR, else /usr/share/zoneinfo, and skip themselves
+ * where it is missing. */
 #include "check.h"
 #include "temporal.h"
+#include "windows_zones.h"
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/stat.h>
 
+#include <filesystem>
 #include <limits>
 #include <optional>
 #include <ostream>
@@ -27,7 +29,6 @@ constexpr int64_t kNow = 1794651630;
 /* 2026-11-15T10:20:30 UTC, a Sunday. */
 constexpr int64_t kSunday = 1794738030;
 
-const char *const kSystemZoneinfo = "/usr/share/zoneinfo";
 
 struct DateCase {
 	const char *text;
@@ -58,12 +59,19 @@ CivilTime Civil(int year, int month, int day, int hour = 0, int minute = 0, int 
 	return civil;
 }
 
+/* The zoneinfo directory of the system, or of TZDIR. */
+const std::string &SystemZoneinfo()
+{
+	static const std::string directory = ZoneinfoDirectory();
+	return directory;
+}
+
 /* A real zone from the system, or nothing (with a note) without tzdata. */
 std::optional<TimeZone> SystemZone(const char *name)
 {
-	std::optional<TimeZone> zone = TimeZone::Named(name, kSystemZoneinfo);
+	std::optional<TimeZone> zone = TimeZone::Named(name, SystemZoneinfo());
 	if (!zone)
-		printf("note: %s/%s not readable, skipping its checks\n", kSystemZoneinfo, name);
+		printf("note: %s/%s not readable, skipping its checks\n", SystemZoneinfo().c_str(), name);
 	return zone;
 }
 
@@ -128,26 +136,30 @@ std::string TzifBytes(const TzifSpec &spec)
 	return out;
 }
 
-/* A directory under the system's temp directory, removed with everything
- * written through it. */
+/* A new directory under the system's temp directory, removed with
+ * everything in it. */
 class TempDir {
 public:
 	TempDir()
 	{
-		const char *base = getenv("TMPDIR");
-		std::string pattern = std::string(base != nullptr && *base != '\0' ? base : "/tmp") + "/temporal-tests-XXXXXX";
-		std::vector<char> buffer(pattern.begin(), pattern.end());
-		buffer.push_back('\0');
-		if (mkdtemp(buffer.data()) != nullptr)
-			m_path = buffer.data();
+		std::error_code error;
+		std::filesystem::path base = std::filesystem::temp_directory_path(error);
+		if (error)
+			return;
+		for (int attempt = 0; attempt < 1000; attempt++) {
+			std::filesystem::path candidate = base / ("temporal-tests-" + std::to_string(rand()));
+			if (std::filesystem::create_directory(candidate, error)) {
+				m_path = candidate.generic_string();
+				return;
+			}
+		}
 	}
 
 	~TempDir()
 	{
-		for (auto it = m_created.rbegin(); it != m_created.rend(); ++it)
-			remove(it->c_str());
+		std::error_code error;
 		if (!m_path.empty())
-			remove(m_path.c_str());
+			std::filesystem::remove_all(m_path, error);
 	}
 
 	TempDir(const TempDir &) = delete;
@@ -159,23 +171,18 @@ public:
 	/* Writes relativePath, creating its directories. */
 	bool Write(const std::string &relativePath, const std::string &contents)
 	{
-		for (size_t slash = relativePath.find('/'); slash != std::string::npos; slash = relativePath.find('/', slash + 1)) {
-			std::string directory = m_path + "/" + relativePath.substr(0, slash);
-			if (mkdir(directory.c_str(), 0700) == 0)
-				m_created.push_back(directory);
-		}
-		std::string path = m_path + "/" + relativePath;
-		FILE *file = fopen(path.c_str(), "wb");
+		std::filesystem::path path = std::filesystem::path(m_path) / relativePath;
+		std::error_code error;
+		std::filesystem::create_directories(path.parent_path(), error);
+		FILE *file = fopen(path.string().c_str(), "wb");
 		if (file == nullptr)
 			return false;
-		m_created.push_back(path);
 		bool written = fwrite(contents.data(), 1, contents.size(), file) == contents.size();
 		return fclose(file) == 0 && written;
 	}
 
 private:
 	std::string m_path;
-	std::vector<std::string> m_created;
 };
 
 /* A Berlin-like test zone: +01 (type 0), +02 in summer; two transitions in
@@ -219,6 +226,26 @@ bool IsReadable(const char *path)
 	return true;
 }
 
+/* Sets the TZ environment variable; Windows has no setenv. */
+void SetTz(const char *value)
+{
+#ifdef _WIN32
+	_putenv_s("TZ", value);
+#else
+	setenv("TZ", value, 1);
+#endif
+}
+
+/* Removes the TZ environment variable: on Windows an empty value does. */
+void UnsetTz()
+{
+#ifdef _WIN32
+	_putenv_s("TZ", "");
+#else
+	unsetenv("TZ");
+#endif
+}
+
 /* Restores the TZ environment variable at the end of a test. */
 class TzVariableGuard {
 public:
@@ -232,9 +259,9 @@ public:
 	~TzVariableGuard()
 	{
 		if (m_saved)
-			setenv("TZ", m_saved->c_str(), 1);
+			SetTz(m_saved->c_str());
 		else
-			unsetenv("TZ");
+			UnsetTz();
 	}
 
 private:
@@ -571,7 +598,7 @@ TEST(SystemZoneOffsets)
 	CHECK_EQ(Iso(1768478400, *newYork), "2026-01-15T07:00:00");
 	CHECK_EQ(Iso(1768478400, *sydney), "2026-01-15T23:00:00");
 	CHECK_EQ(Iso(1782907200, *sydney), "2026-07-01T22:00:00");
-	CHECK_EQ(Iso(-2208988800, *newYork), "1899-12-31T19:00:00"); // 1900: standard time all year
+	CHECK_EQ(Iso(-2208988800LL, *newYork), "1899-12-31T19:00:00"); // 1900: standard time all year
 	CHECK_EQ(newYork->ToEpoch(Civil(2026, 11, 1, 1, 30)), 1793511000);
 	CHECK_EQ(newYork->ToEpoch(Civil(2026, 3, 8, 2, 30)), 1772955000);
 }
@@ -597,15 +624,15 @@ TEST(SystemZonesFarInTheFuture)
 
 TEST(UnknownAndUnsafeZoneNames)
 {
-	CHECK(!TimeZone::Named("Nowhere/Zone", kSystemZoneinfo));
-	CHECK(!TimeZone::Named("", kSystemZoneinfo));
-	CHECK(!TimeZone::Named("/etc/localtime", kSystemZoneinfo));
-	CHECK(!TimeZone::Named("../zoneinfo/Europe/Berlin", kSystemZoneinfo));
-	CHECK(!TimeZone::Named("Europe/../Europe/Berlin", kSystemZoneinfo));
-	CHECK(!TimeZone::Named("Europe//Berlin", kSystemZoneinfo));
-	CHECK(!TimeZone::Named("./Europe/Berlin", kSystemZoneinfo));
-	CHECK(!TimeZone::Named("Europe/Berlin/", kSystemZoneinfo));
-	CHECK(!TimeZone::Named("Europe", kSystemZoneinfo)); // a directory
+	CHECK(!TimeZone::Named("Nowhere/Zone", SystemZoneinfo()));
+	CHECK(!TimeZone::Named("", SystemZoneinfo()));
+	CHECK(!TimeZone::Named("/etc/localtime", SystemZoneinfo()));
+	CHECK(!TimeZone::Named("../zoneinfo/Europe/Berlin", SystemZoneinfo()));
+	CHECK(!TimeZone::Named("Europe/../Europe/Berlin", SystemZoneinfo()));
+	CHECK(!TimeZone::Named("Europe//Berlin", SystemZoneinfo()));
+	CHECK(!TimeZone::Named("./Europe/Berlin", SystemZoneinfo()));
+	CHECK(!TimeZone::Named("Europe/Berlin/", SystemZoneinfo()));
+	CHECK(!TimeZone::Named("Europe", SystemZoneinfo())); // a directory
 	CHECK(!TimeZone::Named("Europe/Berlin", "/nonexistent/zoneinfo"));
 }
 
@@ -806,7 +833,7 @@ TEST(LocalZoneFromTzVariable)
 		return;
 	TzVariableGuard guard;
 
-	setenv("TZ", ":Test/Zone", 1);
+	SetTz(":Test/Zone");
 	std::optional<TimeZone> named = TimeZone::Named("local", dir.Path());
 	CHECK(named.has_value());
 	if (named) {
@@ -814,18 +841,21 @@ TEST(LocalZoneFromTzVariable)
 		CHECK_EQ(Iso(1782907200, *named), "2026-07-01T14:00:00");
 	}
 
-	setenv("TZ", "Test/Zone", 1);
+	SetTz("Test/Zone");
 	std::optional<TimeZone> withoutColon = TimeZone::Named("local", dir.Path());
 	if (withoutColon)
 		CHECK_EQ(Iso(1782907200, *withoutColon), "2026-07-01T14:00:00");
 
-	setenv("TZ", "", 1);
+	/* Windows cannot hold an empty variable: setting one removes it. */
+#ifndef _WIN32
+	SetTz("");
 	std::optional<TimeZone> empty = TimeZone::Named("local", dir.Path());
 	CHECK(empty.has_value());
 	if (empty) {
 		CHECK_EQ(empty->Name(), std::string("local"));
 		CHECK_EQ(Iso(1782907200, *empty), "2026-07-01T12:00:00");
 	}
+#endif
 }
 
 /* With a TZ that names no zone, /etc/localtime decides; without a readable
@@ -833,7 +863,7 @@ TEST(LocalZoneFromTzVariable)
 TEST(LocalZoneFallback)
 {
 	TzVariableGuard guard;
-	setenv("TZ", "Nowhere/Zone", 1);
+	SetTz("Nowhere/Zone");
 	std::optional<TimeZone> local = TimeZone::Named("local", "/nonexistent/zoneinfo");
 	CHECK(local.has_value());
 	if (!local)
@@ -845,6 +875,33 @@ TEST(LocalZoneFallback)
 	CHECK_EQ(local->Name(), std::string("floating"));
 	CHECK_EQ(Iso(1782907200, *local), "2026-07-01T12:00:00");
 }
+
+TEST(WindowsZoneNames)
+{
+	CHECK_EQ(IanaZoneOfWindowsZone("W. Europe Standard Time").value_or(""), std::string("Europe/Berlin"));
+	CHECK_EQ(IanaZoneOfWindowsZone("Eastern Standard Time").value_or(""), std::string("America/New_York"));
+	CHECK_EQ(IanaZoneOfWindowsZone("UTC").value_or(""), std::string("Etc/UTC"));
+	CHECK(!IanaZoneOfWindowsZone("Nowhere Standard Time"));
+	CHECK(!IanaZoneOfWindowsZone("w. europe standard time"));
+	CHECK(!IanaZoneOfWindowsZone(""));
+}
+
+#ifdef _WIN32
+/* Without TZ, the zone Windows is set to decides, read from the zoneinfo
+ * directory. */
+TEST(LocalZoneFromWindows)
+{
+	TzVariableGuard guard;
+	UnsetTz();
+	std::optional<TimeZone> local = TimeZone::Named("local", SystemZoneinfo());
+	CHECK(local.has_value());
+	if (!local)
+		return;
+	if (!SystemZone("Etc/UTC"))
+		return;
+	CHECK_EQ(local->Name(), std::string("local"));
+}
+#endif
 
 /* ---- Durations ------------------------------------------------------------ */
 

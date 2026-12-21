@@ -124,8 +124,10 @@ int64_t SystemClock();
  * such as types shared by several programs. */
 class TypeRegistry {
 public:
-	/* clock is what the date and duration types count from. */
-	explicit TypeRegistry(Clock clock = SystemClock);
+	/* clock is what the date and duration types count from, zoneinfoDir the
+	 * directory their zones are read from (empty:
+	 * temporal::ZoneinfoDirectory()). */
+	explicit TypeRegistry(Clock clock = SystemClock, std::string zoneinfoDir = "");
 
 	/* Throws std::invalid_argument when the definition has no names, an
 	 * empty name, or a name that is taken in this registry. A name of the

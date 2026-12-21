@@ -8,9 +8,11 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdint.h>
-#include <sys/syscall.h>
 #include <time.h>
+#ifndef _WIN32
+#include <sys/syscall.h>
 #include <unistd.h>
+#endif
 
 #include <set>
 #include <stdexcept>
@@ -250,21 +252,21 @@ std::string TimeZoneNameOf(const TypeKeys &keys)
 	return KeyOf(keys, "timezone").value_or(kDefaultTimeZone);
 }
 
-Problem CheckTimeZoneKey(const TypeKeys &keys)
+Problem CheckTimeZoneKey(const TypeKeys &keys, const std::string &zoneinfoDir)
 {
 	std::string name = TimeZoneNameOf(keys);
 	if (name.empty())
 		return std::string("timezone must be a non-empty string");
-	if (!temporal::TimeZone::Named(name))
+	if (!temporal::TimeZone::Named(name, zoneinfoDir))
 		return Format("timezone '%s' is not a known time zone", name.c_str());
 	return std::nullopt;
 }
 
 /* The zone a temporal type calculates in. CheckTimeZoneKey has accepted
  * the name before a type is created. */
-temporal::TimeZone ZoneOf(const TypeKeys &keys)
+temporal::TimeZone ZoneOf(const TypeKeys &keys, const std::string &zoneinfoDir)
 {
-	return temporal::TimeZone::Named(TimeZoneNameOf(keys)).value_or(temporal::TimeZone::Utc());
+	return temporal::TimeZone::Named(TimeZoneNameOf(keys), zoneinfoDir).value_or(temporal::TimeZone::Utc());
 }
 
 /* A bound of a date at the moment now: a Unix timestamp, or a date as a
@@ -294,12 +296,12 @@ int64_t SecondsFrom(int64_t now, const temporal::Duration &duration, const tempo
 	return temporal::AddDuration(now, duration, zone) - now;
 }
 
-Problem CheckDateKeys(const TypeKeys &keys, const Clock &clock)
+Problem CheckDateKeys(const TypeKeys &keys, const Clock &clock, const std::string &zoneinfoDir)
 {
-	if (Problem problem = CheckTimeZoneKey(keys))
+	if (Problem problem = CheckTimeZoneKey(keys, zoneinfoDir))
 		return problem;
 
-	temporal::TimeZone zone = ZoneOf(keys);
+	temporal::TimeZone zone = ZoneOf(keys, zoneinfoDir);
 	int64_t now = clock();
 	Bounds bounds = BoundsOf(keys);
 	std::optional<int64_t> earliest = bounds.min ? DateBoundAt(*bounds.min, zone, now) : kCellMin;
@@ -319,9 +321,9 @@ Problem CheckDateKeys(const TypeKeys &keys, const Clock &clock)
 	              temporal::FormatIso(kCellMin, zone).c_str());
 }
 
-Problem CheckDurationKeys(const TypeKeys &keys, const Clock &clock)
+Problem CheckDurationKeys(const TypeKeys &keys, const Clock &clock, const std::string &zoneinfoDir)
 {
-	if (Problem problem = CheckTimeZoneKey(keys))
+	if (Problem problem = CheckTimeZoneKey(keys, zoneinfoDir))
 		return problem;
 
 	Bounds bounds = BoundsOf(keys);
@@ -332,7 +334,7 @@ Problem CheckDurationKeys(const TypeKeys &keys, const Clock &clock)
 	if (!longest)
 		return Format("max must be a duration or a number of seconds, not '%s'", bounds.max->c_str());
 
-	temporal::TimeZone zone = ZoneOf(keys);
+	temporal::TimeZone zone = ZoneOf(keys, zoneinfoDir);
 	int64_t now = clock();
 	if (!bounds.min || SecondsFrom(now, *shortest, zone) <= SecondsFrom(now, *longest, zone))
 		return std::nullopt;
@@ -351,7 +353,8 @@ Conversion Refused(const std::string &problem)
  * is converted, within the bounds of the spec or a cell's. */
 class DateType : public Type {
 public:
-	DateType(const TypeKeys &keys, Clock clock) : m_zone(ZoneOf(keys)), m_bounds(BoundsOf(keys)), m_clock(std::move(clock)) {}
+	DateType(const TypeKeys &keys, Clock clock, const std::string &zoneinfoDir)
+		: m_zone(ZoneOf(keys, zoneinfoDir)), m_bounds(BoundsOf(keys)), m_clock(std::move(clock)) {}
 
 	TypeKind Kind() const override { return TypeKind::Value; }
 
@@ -402,7 +405,8 @@ temporal::Duration AcceptedDurationBound(const std::string &bound)
  * spec or a cell's. */
 class DurationType : public Type {
 public:
-	DurationType(const TypeKeys &keys, Clock clock) : m_zone(ZoneOf(keys)), m_clock(std::move(clock))
+	DurationType(const TypeKeys &keys, Clock clock, const std::string &zoneinfoDir)
+		: m_zone(ZoneOf(keys, zoneinfoDir)), m_clock(std::move(clock))
 	{
 		Bounds bounds = BoundsOf(keys);
 		if (bounds.min)
@@ -452,10 +456,14 @@ TypeDefinition PlainType(std::vector<std::string> names)
 
 } // namespace
 
-/* A 32-bit process has a 32-bit time_t, which ends in January 2038; the
- * kernel's 64-bit clock does not. */
+/* A 32-bit Linux process has a 32-bit time_t, which ends in January 2038;
+ * the kernel's 64-bit clock does not. Windows has a 64-bit clock on both
+ * architectures. */
 int64_t SystemClock()
 {
+#ifdef _WIN32
+	return static_cast<int64_t>(_time64(nullptr));
+#else
 #if defined(__i386__) && defined(SYS_clock_gettime64)
 	struct {
 		int64_t seconds;
@@ -465,9 +473,10 @@ int64_t SystemClock()
 		return now.seconds;
 #endif
 	return static_cast<int64_t>(time(nullptr));
+#endif
 }
 
-TypeRegistry::TypeRegistry(Clock clock)
+TypeRegistry::TypeRegistry(Clock clock, std::string zoneinfoDir)
 {
 	Register(PlainType<FlagType>({"flag"}));
 	Register(PlainType<BoolType>({"!", "bool", "boolean"}));
@@ -478,10 +487,14 @@ TypeRegistry::TypeRegistry(Clock clock)
 	          [](const TypeKeys &keys) { return std::make_shared<IntType>(keys); }});
 	Register({{"f", "float", "num", "number"}, {"min", "max"}, CheckBoundKeys,
 	          [](const TypeKeys &keys) { return std::make_shared<FloatType>(keys); }});
-	Register({{"date"}, {"timezone", "min", "max"}, [clock](const TypeKeys &keys) { return CheckDateKeys(keys, clock); },
-	          [clock](const TypeKeys &keys) { return std::make_shared<DateType>(keys, clock); }});
-	Register({{"duration"}, {"timezone", "min", "max"}, [clock](const TypeKeys &keys) { return CheckDurationKeys(keys, clock); },
-	          [clock](const TypeKeys &keys) { return std::make_shared<DurationType>(keys, clock); }});
+	Register({{"date"}, {"timezone", "min", "max"},
+	          [clock, zoneinfoDir](const TypeKeys &keys) { return CheckDateKeys(keys, clock, zoneinfoDir); },
+	          [clock, zoneinfoDir](const TypeKeys &keys) { return std::make_shared<DateType>(keys, clock, zoneinfoDir); }});
+	Register({{"duration"}, {"timezone", "min", "max"},
+	          [clock, zoneinfoDir](const TypeKeys &keys) { return CheckDurationKeys(keys, clock, zoneinfoDir); },
+	          [clock, zoneinfoDir](const TypeKeys &keys) {
+		          return std::make_shared<DurationType>(keys, clock, zoneinfoDir);
+	          }});
 }
 
 void TypeRegistry::Register(TypeDefinition definition)

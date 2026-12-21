@@ -11,6 +11,12 @@
  * it. */
 #include "temporal.h"
 
+#include "windows_zones.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -64,7 +70,9 @@ constexpr size_t kMaxZoneFileSize = 1024 * 1024;
 constexpr int64_t kDefaultTransitionTime = 2 * kSecondsPerHour;
 
 const char *const kDefaultZoneinfoDir = "/usr/share/zoneinfo";
+#ifndef _WIN32
 const char *const kLocalTimeFile = "/etc/localtime";
+#endif
 
 /* ---- Integer helpers ---------------------------------------------------- */
 
@@ -779,16 +787,6 @@ bool IsSafeZoneName(std::string_view name)
 	return true;
 }
 
-std::string ZoneinfoDirectory(const std::string &requested)
-{
-	if (!requested.empty())
-		return requested;
-	const char *fromEnvironment = getenv("TZDIR");
-	if (fromEnvironment != nullptr && *fromEnvironment != '\0')
-		return fromEnvironment;
-	return kDefaultZoneinfoDir;
-}
-
 std::optional<ZoneRules> RulesNamed(std::string_view name, const std::string &zoneinfoDir)
 {
 	if (name == "UTC" || name == "floating")
@@ -813,7 +811,43 @@ std::optional<ZoneRules> RulesFromTzVariable(const std::string &zoneinfoDir)
 	return RulesNamed(value, zoneinfoDir);
 }
 
+#ifdef _WIN32
+/* The zone Windows is set to, by the IANA name CLDR gives its key name.
+ * Key names are ASCII. */
+std::optional<ZoneRules> SystemZoneRules(const std::string &zoneinfoDir)
+{
+	DYNAMIC_TIME_ZONE_INFORMATION information{};
+	if (GetDynamicTimeZoneInformation(&information) == TIME_ZONE_ID_INVALID)
+		return std::nullopt;
+	std::string keyName;
+	for (const WCHAR *c = information.TimeZoneKeyName; *c != L'\0'; c++) {
+		if (*c > 0x7f)
+			return std::nullopt;
+		keyName += static_cast<char>(*c);
+	}
+	std::optional<std::string> ianaName = IanaZoneOfWindowsZone(keyName);
+	if (!ianaName)
+		return std::nullopt;
+	return RulesNamed(*ianaName, zoneinfoDir);
+}
+#else
+std::optional<ZoneRules> SystemZoneRules(const std::string &)
+{
+	return ReadTzifFile(kLocalTimeFile);
+}
+#endif
+
 } // namespace
+
+std::string ZoneinfoDirectory(const std::string &fallback)
+{
+	const char *fromEnvironment = getenv("TZDIR");
+	if (fromEnvironment != nullptr && *fromEnvironment != '\0')
+		return fromEnvironment;
+	if (!fallback.empty())
+		return fallback;
+	return kDefaultZoneinfoDir;
+}
 
 /* ---- TimeZone ------------------------------------------------------------ */
 
@@ -824,12 +858,12 @@ struct TimeZone::Data {
 
 std::optional<TimeZone> TimeZone::Named(const std::string &name, const std::string &zoneinfoDir)
 {
-	std::string directory = ZoneinfoDirectory(zoneinfoDir);
+	std::string directory = zoneinfoDir.empty() ? ZoneinfoDirectory() : zoneinfoDir;
 	TimeZone zone;
 	if (name == "local") {
 		std::optional<ZoneRules> rules = RulesFromTzVariable(directory);
 		if (!rules)
-			rules = ReadTzifFile(kLocalTimeFile);
+			rules = SystemZoneRules(directory);
 		if (rules)
 			zone.m_data = std::make_shared<const Data>(Data{name, std::move(*rules)});
 		else

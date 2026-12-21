@@ -13,10 +13,17 @@
 #include <string_view>
 #include <vector>
 
+/* Lets GCC and Clang check printf-style arguments; MSVC has no such check. */
+#ifdef _MSC_VER
+#define GETOPT_PRINTF_FORMAT(format_index, first_arg)
+#else
+#define GETOPT_PRINTF_FORMAT(format_index, first_arg) __attribute__((format(printf, format_index, first_arg)))
+#endif
+
 namespace smgetopt::text {
 
 /* printf into a string. */
-std::string Format(const char *format, ...) __attribute__((format(printf, 1, 2)));
+std::string Format(const char *format, ...) GETOPT_PRINTF_FORMAT(1, 2);
 
 std::string Join(const std::vector<std::string> &parts, std::string_view separator);
 

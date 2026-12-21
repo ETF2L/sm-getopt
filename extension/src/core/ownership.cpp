@@ -6,7 +6,9 @@
 
 namespace smgetopt {
 
-Ownership::Ownership(Clock clock) : m_clock(std::move(clock)), m_sharedTypes(std::make_unique<TypeRegistry>(m_clock))
+Ownership::Ownership(Clock clock, std::string zoneinfoDir)
+	: m_clock(std::move(clock)), m_zoneinfoDir(std::move(zoneinfoDir)),
+	  m_sharedTypes(std::make_unique<TypeRegistry>(m_clock, m_zoneinfoDir))
 {
 }
 
@@ -19,7 +21,7 @@ TypeRegistry &Ownership::RegistryOf(OwnerKey owner)
 {
 	std::unique_ptr<TypeRegistry> &types = m_types[owner];
 	if (!types) {
-		types = std::make_unique<TypeRegistry>(m_clock);
+		types = std::make_unique<TypeRegistry>(m_clock, m_zoneinfoDir);
 		types->SetParent(m_sharedTypes.get());
 	}
 	return *types;

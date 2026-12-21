@@ -65,7 +65,27 @@ int CompareDigits(std::string_view left, std::string_view right)
 }
 
 /* Numbers are read and written with the C locale's decimal point, whatever
- * locale the process this code is loaded into has set. */
+ * locale the process this code is loaded into has set: on Windows with the
+ * _l functions, elsewhere with the thread's locale switched for the call. */
+#ifdef _WIN32
+_locale_t CLocale()
+{
+	static _locale_t locale = _create_locale(LC_ALL, "C");
+	return locale;
+}
+
+double StrtodInCLocale(const std::string &text)
+{
+	return _strtod_l(text.c_str(), nullptr, CLocale());
+}
+
+std::string FormatInCLocale(double value)
+{
+	char buffer[64];
+	int length = _snprintf_l(buffer, sizeof(buffer), "%.15g", CLocale(), value);
+	return std::string(buffer, length > 0 ? static_cast<size_t>(length) : 0);
+}
+#else
 class CLocaleScope {
 public:
 	CLocaleScope() : m_previous(uselocale(CLocale())) {}
@@ -82,6 +102,19 @@ private:
 
 	locale_t m_previous;
 };
+
+double StrtodInCLocale(const std::string &text)
+{
+	CLocaleScope cLocale;
+	return strtod(text.c_str(), nullptr);
+}
+
+std::string FormatInCLocale(double value)
+{
+	CLocaleScope cLocale;
+	return Format("%.15g", value);
+}
+#endif
 
 size_t SkipDigits(std::string_view text, size_t at)
 {
@@ -318,14 +351,12 @@ std::optional<double> ToDouble(std::string_view text)
 {
 	if (!IsDecimal(text))
 		return std::nullopt;
-	CLocaleScope cLocale;
-	return strtod(std::string(text).c_str(), nullptr);
+	return StrtodInCLocale(std::string(text));
 }
 
 std::string FormatDouble(double value)
 {
-	CLocaleScope cLocale;
-	return Format("%.15g", value);
+	return FormatInCLocale(value);
 }
 
 } // namespace smgetopt::text

@@ -1,10 +1,11 @@
 # vim: set sts=2 ts=8 sw=2 tw=99 et ft=python:
 # Copyright 2026 ETF2L Contributors, Dave
 #
-# Builds getopt.ext.so for every target architecture, and the unit tests of
-# its core library as a program per architecture. The extension uses no
-# engine or Metamod API, so it is one binary for every game. Compiler
-# settings follow SourceMod's own AMBuildScript for Linux extensions.
+# Builds the getopt extension for every target architecture, and the unit
+# tests of its core library as a program per architecture, on Linux (GCC or
+# Clang, .so) and Windows (MSVC, .dll). The extension uses no engine or
+# Metamod API, so it is one binary for every game. Compiler settings follow
+# SourceMod's own AMBuildScript.
 import os
 
 def Normalize(path):
@@ -25,6 +26,14 @@ class ExtensionConfig(object):
   def configure_cxx(self, cxx):
     if builder.options.opt == '1':
       cxx.defines += ['NDEBUG']
+    cxx.includes += [os.path.join(builder.sourcePath, 'src'), os.path.join(builder.sourcePath, 'src', 'core')]
+    if cxx.like('msvc'):
+      self.configure_msvc(cxx)
+    else:
+      self.configure_gcc(cxx)
+
+  def configure_gcc(self, cxx):
+    if builder.options.opt == '1':
       cxx.cflags += ['-O3']
     if builder.options.debug == '1':
       cxx.defines += ['DEBUG', '_DEBUG']
@@ -36,14 +45,26 @@ class ExtensionConfig(object):
                      '-fvisibility-inlines-hidden', '-Wno-unused-parameter',
                      '-Wno-implicit-exception-spec-mismatch']
     cxx.linkflags += ['-lm', '-static-libstdc++', '-lpthread']
-    cxx.includes += [os.path.join(builder.sourcePath, 'src'), os.path.join(builder.sourcePath, 'src', 'core')]
+
+  # The static CRT (/MT) as SourceMod's own binaries use. A debug build only
+  # adds symbols: _DEBUG would ask for the debug CRT.
+  def configure_msvc(self, cxx):
+    if builder.options.opt == '1':
+      cxx.cflags += ['/Ox', '/Zo']
+      cxx.linkflags += ['/OPT:ICF', '/OPT:REF']
+    if builder.options.debug == '1':
+      cxx.cflags += ['/Od', '/Zi']
+    cxx.defines += ['WIN32', '_WINDOWS', '_CRT_SECURE_NO_WARNINGS', '_CRT_NONSTDC_NO_DEPRECATE',
+                    '_ITERATOR_DEBUG_LEVEL=0', 'NOMINMAX', 'WIN32_LEAN_AND_MEAN', '_WIN32_WINNT=0x0A00']
+    cxx.cflags += ['/MT', '/W3', '/WX', '/utf-8', '/Oy-']
+    cxx.cxxflags += ['/EHsc', '/TP', '/std:c++17']
 
   # The core library, shared by the extension and its tests: everything
   # that needs no SourceMod.
   def core_sources(self):
     return [os.path.join(builder.sourcePath, 'src', 'core', name) for name in [
       'help.cpp', 'ownership.cpp', 'parser.cpp', 'result.cpp', 'spec.cpp', 'temporal.cpp', 'text.cpp',
-      'types.cpp']]
+      'types.cpp', 'windows_zones.cpp']]
 
   def configure_extension(self, binary):
     compiler = binary.compiler
@@ -55,7 +76,10 @@ class ExtensionConfig(object):
       os.path.join(self.sm_root, 'public', 'amtl'),
     ]
     binary.sources += [os.path.join(self.sm_root, 'public', 'smsdk_ext.cpp')]
-    # Only SourceMod's entry point leaves the library.
+    # Only SourceMod's entry point leaves the library: on Windows what
+    # smsdk_ext.cpp exports, nothing else.
+    if compiler.like('msvc'):
+      return
     compiler.linkflags += [
       '-Wl,--exclude-libs,ALL',
       '-Wl,--version-script=' + os.path.join(builder.sourcePath, 'exports.map'),

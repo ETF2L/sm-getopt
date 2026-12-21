@@ -115,38 +115,42 @@ The same works from the server console, over RCON, from a player's console and f
 
 ## Installing
 
-Unpack the release archive `sm-getopt-v<version>-linux.tar.gz` into the game folder (for Team Fortress 2 `tf/`). It
-holds, below `addons/sourcemod/`:
+Unpack the release archive into the game folder (for Team Fortress 2 `tf/`): `sm-getopt-v<version>-linux.tar.gz` on
+Linux, `sm-getopt-v<version>-windows.zip` on Windows. It holds, below `addons/sourcemod/`:
 
 | File | What |
 |---|---|
-| `extensions/getopt.ext.so` | The extension, 32-bit. |
-| `extensions/x64/getopt.ext.so` | The extension, 64-bit. |
+| `extensions/getopt.ext.so`, `.dll` on Windows | The extension, 32-bit. |
+| `extensions/x64/getopt.ext.so`, `.dll` on Windows | The extension, 64-bit. |
 | `plugins/getopt-sourcemod-types.smx` | The SourceMod types. Needed only by plugins that use them. |
 | `scripting/` | The types plugin's source, `getopt.inc` and `getopt_sourcemod.inc`. |
-| `licenses/getopt/` | sm-getopt's license. |
+| `data/getopt/zoneinfo/` | Windows only: the time zone files of the tz database, which Windows does not have. |
+| `licenses/getopt/` | sm-getopt's license, and the Unicode license of the CLDR table of Windows time zones. |
 
 - Needs SourceMod 1.12.
 - A plugin that includes `<getopt>` loads the extension by itself, and fails to load without it.
 - The extension has no config, no cvars and no commands.
-- Named time zones (`Europe/Berlin`) need the system's time zone files (`tzdata`, `/usr/share/zoneinfo`). `UTC` works
-  without them.
+- Named time zones (`Europe/Berlin`) need time zone files: on Linux the system's (`tzdata`, `/usr/share/zoneinfo`), on
+  Windows those of the archive. `UTC` works without them. See [docs/dates.md](docs/dates.md#time-zones).
 
 ## Building
 
-`.github/workflows/ci.yml` builds the extension for x86 and x86_64 on an Ubuntu 22.04 runner and is the reference for
-a local build: AMBuild against a pinned SourceMod commit (`SOURCEMOD_COMMIT`), with clang:
+`.github/workflows/ci.yml` builds the extension for x86 and x86_64 on an Ubuntu 22.04 runner (with clang) and a
+Windows Server 2022 runner (with MSVC, which AMBuild finds by itself), and is the reference for a local build: AMBuild
+against a pinned SourceMod commit (`SOURCEMOD_COMMIT`):
 
 ```
 python extension/configure.py --enable-optimize --targets=x86,x86_64 --sm-path=<sourcemod>
 ambuild
 ```
 
-It runs the unit tests of both architectures, checks that the binaries export only `GetSMExtAPI` and need at most
-glibc 2.35, compiles `getopt-sourcemod-types.sp` with the spcomp of a pinned SourceMod build (`SOURCEMOD_DROP`) and
-packs `sm-getopt-<label>-linux.tar.gz`, laid out like a game folder with the files above. For a pushed `v*` tag it
-publishes the archive as a GitHub release of `etf2l/sm-getopt`, after checking the tag against `SMEXT_CONF_VERSION`
-in `extension/src/smsdk_config.h`. Before the archive is uploaded, sm-runner's setup and test actions
+Each job runs the unit tests of both architectures and compiles `getopt-sourcemod-types.sp` with the spcomp of a
+pinned SourceMod build (`SOURCEMOD_DROP`, `SOURCEMOD_DROP_WINDOWS`). The Linux job checks that the binaries export only
+`GetSMExtAPI` and need at most glibc 2.35 and packs `sm-getopt-<label>-linux.tar.gz`; the Windows job runs the unit
+tests with `TZDIR` at the zoneinfo files of the Python `tzdata` package (`TZDATA_VERSION`) and packs
+`sm-getopt-<label>-windows.zip` with those files in `data/getopt/zoneinfo/`. Both archives are laid out like a game
+folder with the files above. For a pushed `v*` tag it publishes both archives as a GitHub release of
+`etf2l/sm-getopt`, after checking the tag against `SMEXT_CONF_VERSION` in `extension/src/smsdk_config.h`. Before the archive is uploaded, sm-runner's setup and test actions
 (`davenonymous/sm-runner/setup@v0` and `test@v0`) run the SourcePawn tests against the packed extension and plugin with
 both `smrunner` and `smrunner64`; a failing test fails the job, so no release is published. A separate job checks
 `scripting/` and `tests/` with pawncritic and `pawntidy --check`.
@@ -171,6 +175,9 @@ smrunner test test_sourcemod_types.smx --extensions <dist>/extensions \
 
 `smrunner` loads the x86 extension, `smrunner64` the x64 one.
 
+The table of Windows time zones, `extension/src/core/windows_zones.cpp`, is generated from the Unicode CLDR's
+`windowsZones.xml` by `tools/windows-zones.py`, whose header names the CLDR release and the commands.
+
 The unit tests also build without AMBuild, for quick turns:
 
 ```
@@ -185,4 +192,5 @@ AI helped build this project. If that bothers you, no hard feelings - this proje
 ## License
 
 sm-getopt is licensed under the GNU General Public License version 3, with the same exceptions SourceMod grants; see
-[LICENSE.txt](LICENSE.txt). The release installs it into `addons/sourcemod/licenses/getopt/`.
+[LICENSE.txt](LICENSE.txt). The release installs it into `addons/sourcemod/licenses/getopt/`. The table of Windows time zones comes from the Unicode
+CLDR and is under the Unicode License ([licenses/Unicode-CLDR.txt](licenses/Unicode-CLDR.txt)).

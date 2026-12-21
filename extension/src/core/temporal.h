@@ -25,16 +25,20 @@ struct CivilTime {
 	int second = 0;
 };
 
+/* The zoneinfo directory zones are read from: the TZDIR environment
+ * variable, else fallback, else /usr/share/zoneinfo. */
+std::string ZoneinfoDirectory(const std::string &fallback = "");
+
 /* A time zone: converts between seconds since the epoch and civil time.
  * "UTC" and "floating" (a date and time without a zone, calculated like
  * UTC) need no files; every other name is read from the zoneinfo
  * directory. Cheap to copy. */
 class TimeZone {
 public:
-	/* The zone called name, or nothing for an unknown name. "local" is the
-	 * system's zone (the TZ environment variable, else /etc/localtime), and
-	 * floating when that cannot be determined. zoneinfoDir is for tests; empty
-	 * means the TZDIR environment variable, else /usr/share/zoneinfo. */
+	/* The zone called name, read from zoneinfoDir (empty: ZoneinfoDirectory()),
+	 * or nothing for an unknown name. "local" is the system's zone: the TZ
+	 * environment variable, else /etc/localtime on Linux and the zone Windows
+	 * is set to on Windows; floating when that cannot be determined. */
 	static std::optional<TimeZone> Named(const std::string &name, const std::string &zoneinfoDir = "");
 
 	static TimeZone Utc();

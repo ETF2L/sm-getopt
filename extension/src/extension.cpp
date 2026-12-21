@@ -1,6 +1,7 @@
 /* Copyright 2026 ETF2L Contributors, Dave */
 #include "extension.h"
 
+#include "temporal.h"
 #include "text.h"
 
 #include <string.h>
@@ -9,6 +10,23 @@
 
 GetoptExtension g_Getopt;
 SMEXT_LINK(&g_Getopt);
+
+namespace {
+
+/* Windows has no zoneinfo files of its own: the release brings them along in
+ * data/getopt/zoneinfo. Linux reads the system's. */
+std::string ZoneinfoDirectory()
+{
+#ifdef _WIN32
+	char bundled[PLATFORM_MAX_PATH];
+	smutils->BuildPath(Path_SM, bundled, sizeof(bundled), "data/getopt/zoneinfo");
+	return smgetopt::temporal::ZoneinfoDirectory(bundled);
+#else
+	return smgetopt::temporal::ZoneinfoDirectory();
+#endif
+}
+
+} // namespace
 
 bool GetoptExtension::SDK_OnLoad(char *error, size_t maxlength, bool late)
 {
@@ -20,7 +38,7 @@ bool GetoptExtension::SDK_OnLoad(char *error, size_t maxlength, bool late)
 		return false;
 	}
 
-	m_ownership = std::make_unique<smgetopt::Ownership>();
+	m_ownership = std::make_unique<smgetopt::Ownership>(smgetopt::SystemClock, ZoneinfoDirectory());
 	sharesys->AddNatives(myself, g_SpecNatives);
 	sharesys->AddNatives(myself, g_TypeNatives);
 	sharesys->AddNatives(myself, g_ResultNatives);

@@ -212,9 +212,12 @@ An option reads its dates in one time zone, set with [`TimeZone`](reference.md#t
 
 IANA zones:
 
-- Read from the directory in the `TZDIR` environment variable, else `/usr/share/zoneinfo`.
-- A server without the tzdata package knows only `UTC`, `floating` and `local`, which then falls back as below.
-- Names are case sensitive, like their file names.
+- Read from the directory in the `TZDIR` environment variable, else `/usr/share/zoneinfo` on Linux and
+  `addons/sourcemod/data/getopt/zoneinfo` on Windows, which the Windows release archive fills.
+- A server without these files (a Linux server without the tzdata package) knows only `UTC`, `floating` and `local`,
+  which then falls back as below.
+- Names are case sensitive on Linux, like their file names. On Windows, whose file names are not, neither are the
+  zone names.
 - An empty or absolute name, or one with empty, `.` or `..` parts, is unknown. A name cannot point outside the
   zoneinfo directory.
 - Zones with leap seconds (`right/...`) are not supported.
@@ -225,7 +228,8 @@ IANA zones:
 
 1. The `TZ` environment variable, when set. A leading `:` is ignored. Empty means UTC. Otherwise it must be a zone
    name as above. POSIX rule strings (`CET-1CEST,M3.5.0,M10.5.0/3`) and absolute paths are not read.
-2. The file `/etc/localtime`.
+2. On Linux the file `/etc/localtime`. On Windows the zone Windows is set to, read as the IANA zone that the Unicode
+   CLDR table names for it (`W. Europe Standard Time` is `Europe/Berlin`).
 3. The floating zone. The zone then calls itself `floating`, not `local`.
 
 ### Daylight saving time
